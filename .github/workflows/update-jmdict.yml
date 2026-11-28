@@ -65,7 +65,7 @@ jobs:
           {
             "id": "ja-jmdict",
             "language": "ja",
-            "displayName": "日语 JMdict",
+            "displayName": "日语 JMdict（日英）",
             "engine": "jmdict-sqlite",
             "version": "${VER}",
             "archiveUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/ja-jmdict-${VER}.zip",
