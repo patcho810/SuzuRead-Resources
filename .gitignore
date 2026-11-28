@@ -1,0 +1,7 @@
+/target/
+/out/
+/sources/
+*.zip
+*.sqlite3
+*.gz
+*.csv

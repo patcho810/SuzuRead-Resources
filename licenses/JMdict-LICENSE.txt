@@ -1,0 +1,37 @@
+JMdict — Electronic Dictionary Research and Development Group (EDRDG)
+=====================================================================
+
+This package uses the JMdict dictionary file.
+This file is the property of the Electronic Dictionary Research and
+Development Group (EDRDG), and is used in conformance with the Group's
+licence.
+
+Copyright:
+  Copyright (C) James William Breen and The Electronic Dictionary Research
+  and Development Group (EDRDG).
+  (Translations in languages other than Japanese and English are covered
+  by separate copyright held by the compilers of that material.)
+
+Licence:
+  Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+  - Deed:       https://creativecommons.org/licenses/by-sa/4.0/
+  - Legal code: https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+Official Project & Licence References:
+  - EDRDG Home Page:
+    https://www.edrdg.org/
+  - JMdict / EDICT Dictionary Project:
+    https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project
+  - EDRDG General Dictionary Licence Statement:
+    https://www.edrdg.org/edrdg/licence.html
+
+Updating Policy (Section 4 of the EDRDG General Dictionary Licence Statement):
+  Software and services using JMdict must maintain a procedure for regular
+  updating of the dictionary data from the most recent versions available.
+  SuzuRead distributes versioned JMdict packages via its online catalog
+  (patcho810/SuzuRead-Resources) and updates them regularly from the official
+  EDRDG snapshot (https://www.edrdg.org/pub/Nihongo/JMdict.gz).
+
+Warranty & Liability:
+  The dictionary files are made available without any warranty whatsoever
+  as to their accuracy or suitability for a particular application.

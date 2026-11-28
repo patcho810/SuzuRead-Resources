@@ -1,0 +1,141 @@
+name: Update JMdict Release
+
+on:
+  schedule:
+    # Run monthly on the 1st at 03:00 UTC to satisfy EDRDG Licence Section 4
+    - cron: "0 3 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-jmdict:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Download latest JMdict.gz and inspect snapshot date
+        id: download
+        run: |
+          mkdir -p sources out
+          curl -fSL --retry 3 "https://www.edrdg.org/pub/Nihongo/JMdict.gz" -o sources/JMdict.gz
+          SHA=$(sha256sum sources/JMdict.gz | awk '{print $1}')
+          DATE=$(python3 - <<'PY'
+          import gzip, re, datetime
+          date = ""
+          with gzip.open("sources/JMdict.gz", "rt", encoding="utf-8") as f:
+              for i, line in enumerate(f):
+                  m = re.search(r"JMdict created:\s*(\d{4}-\d{2}-\d{2})", line)
+                  if m:
+                      date = m.group(1)
+                      break
+                  if i > 2000:
+                      break
+          print(date or datetime.date.today().isoformat())
+          PY
+          )
+          VER="${DATE//-/}.1"
+          TAG="dictionary-ja-jmdict-${VER}"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "date=${DATE}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and verify JMdict package
+        if: steps.download.outputs.exists == 'false'
+        run: |
+          TAG="${{ steps.download.outputs.tag }}"
+          VER="${{ steps.download.outputs.version }}"
+          cat > sources/metadata.json <<EOF
+          {
+            "id": "ja-jmdict",
+            "language": "ja",
+            "displayName": "日语 JMdict",
+            "engine": "jmdict-sqlite",
+            "version": "${VER}",
+            "archiveUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/ja-jmdict-${VER}.zip",
+            "licenseName": "CC BY-SA 4.0 (EDRDG)",
+            "licenseUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/LICENSE.txt",
+            "sourceUrl": "https://www.edrdg.org/pub/Nihongo/JMdict.gz",
+            "sourceSha256": "${{ steps.download.outputs.sha }}",
+            "sourceDate": "${{ steps.download.outputs.date }}"
+          }
+          EOF
+          cargo run --release -p jmdict-pack -- \
+            sources/JMdict.gz \
+            licenses/JMdict-LICENSE.txt \
+            sources/metadata.json \
+            out/jmdict
+
+      - name: Publish JMdict release and update catalog
+        if: steps.download.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.download.outputs.tag }}"
+          VER="${{ steps.download.outputs.version }}"
+          DATE="${{ steps.download.outputs.date }}"
+          ZIP="out/jmdict/ja-jmdict-${VER}.zip"
+          ZIP_SHA=$(sha256sum "${ZIP}" | awk '{print $1}')
+
+          cp licenses/JMdict-LICENSE.txt out/jmdict/LICENSE.txt
+
+          gh release create "${TAG}" \
+            "${ZIP}" \
+            out/jmdict/LICENSE.txt \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Japanese JMdict ${VER}" \
+            --notes "Japanese JMdict offline lexicon resource for SuzuRead (snapshot date: ${DATE}).
+
+          This package uses the [JMdict/EDICT](https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project) dictionary file. This file is the property of the [Electronic Dictionary Research and Development Group (EDRDG)](https://www.edrdg.org/), and is used in conformance with the Group's [licence](https://www.edrdg.org/edrdg/licence.html) (CC BY-SA 4.0).
+
+          - Source: https://www.edrdg.org/pub/Nihongo/JMdict.gz
+          - SHA-256: \`${ZIP_SHA}\`"
+
+          gh release download dictionary-catalog-v1 \
+            --repo "${GITHUB_REPOSITORY}" \
+            --pattern "catalog.json" \
+            --dir out
+
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          catalog_path = Path("out/catalog.json")
+          entry_path = Path("out/jmdict/catalog-entry.json")
+          catalog = json.loads(catalog_path.read_text("utf-8"))
+          entry = json.loads(entry_path.read_text("utf-8"))
+
+          replaced = False
+          for i, item in enumerate(catalog.get("resources", [])):
+              if item.get("id") == entry["id"]:
+                  catalog["resources"][i] = entry
+                  replaced = True
+                  break
+          if not replaced:
+              catalog.setdefault("resources", []).append(entry)
+
+          catalog_path.write_text(
+              json.dumps(catalog, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+          gh release upload dictionary-catalog-v1 out/catalog.json \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber
