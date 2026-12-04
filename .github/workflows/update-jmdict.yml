@@ -2,8 +2,9 @@ name: Update JMdict Release
 
 on:
   schedule:
-    # Run monthly on the 1st at 03:00 UTC to satisfy EDRDG Licence Section 4
-    - cron: "0 3 1 * *"
+    # Try on the 3rd, 6th, and 10th of each month (off-peak); skips immediately once
+    # a release for the current YYYYMM already exists, satisfying EDRDG Licence Section 4.
+    - cron: "17 6 3,6,10 * *"
   workflow_dispatch:
 
 permissions:
@@ -13,20 +14,63 @@ jobs:
   update-jmdict:
     runs-on: ubuntu-latest
     steps:
+      - name: Check whether this month's JMdict release already exists
+        id: guard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            MONTH_PREFIX="dictionary-ja-jmdict-$(date -u +%Y%m)"
+            if gh release list --repo "${GITHUB_REPOSITORY}" --limit 30 --json tagName --jq '.[].tagName' | grep -q "^${MONTH_PREFIX}"; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "Monthly release (${MONTH_PREFIX}*) already exists; skipping."
+              exit 0
+            fi
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
+        if: steps.guard.outputs.skip == 'false'
+        uses: actions/checkout@v7
 
       - name: Download latest JMdict.gz and inspect snapshot date
         id: download
+        if: steps.guard.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           mkdir -p sources out
-          curl -fSL --retry 3 "https://www.edrdg.org/pub/Nihongo/JMdict.gz" -o sources/JMdict.gz
+          UA="SuzuRead-Resources/1.0 (+https://github.com/${GITHUB_REPOSITORY})"
+          URLS=(
+            "https://www.edrdg.org/pub/Nihongo/JMdict.gz"
+            "http://ftp.edrdg.org/pub/Nihongo/JMdict.gz"
+          )
+
+          DOWNLOADED_URL=""
+          for url in "${URLS[@]}"; do
+            echo "Attempting download from ${url} ..."
+            rm -f sources/JMdict.gz
+            if curl -4 -fsSL \
+              --connect-timeout 25 \
+              --max-time 180 \
+              --retry 3 \
+              --retry-delay 15 \
+              --retry-all-errors \
+              -A "${UA}" \
+              "${url}" -o sources/JMdict.gz && gzip -t sources/JMdict.gz; then
+              DOWNLOADED_URL="${url}"
+              echo "Downloaded and verified gzip from ${url}"
+              break
+            fi
+            echo "::warning::Failed to fetch valid JMdict.gz from ${url}"
+          done
+
+          if [ -z "${DOWNLOADED_URL}" ]; then
+            echo "::error::All EDRDG JMdict download endpoints failed."
+            exit 1
+          fi
+
           SHA=$(sha256sum sources/JMdict.gz | awk '{print $1}')
           DATE=$(python3 - <<'PY'
           import gzip, re, datetime
@@ -48,16 +92,24 @@ jobs:
           echo "date=${DATE}" >> "$GITHUB_OUTPUT"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "source_url=${DOWNLOADED_URL}" >> "$GITHUB_OUTPUT"
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release ${TAG} already exists; skipping build."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Rust toolchain
+        if: steps.guard.outputs.skip == 'false' && steps.download.outputs.exists == 'false'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        if: steps.guard.outputs.skip == 'false' && steps.download.outputs.exists == 'false'
+        uses: Swatinem/rust-cache@v2
 
       - name: Build and verify JMdict package
-        if: steps.download.outputs.exists == 'false'
+        if: steps.guard.outputs.skip == 'false' && steps.download.outputs.exists == 'false'
         run: |
           TAG="${{ steps.download.outputs.tag }}"
           VER="${{ steps.download.outputs.version }}"
@@ -83,7 +135,7 @@ jobs:
             out/jmdict
 
       - name: Publish JMdict release and update catalog
-        if: steps.download.outputs.exists == 'false'
+        if: steps.guard.outputs.skip == 'false' && steps.download.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
